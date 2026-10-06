@@ -66,3 +66,16 @@ select option {
   background-color: var(--surface);
   color: var(--foreground);
 }
+
+/* Tailwind v4 preflight resets buttons to cursor: default */
+button:not(:disabled),
+select,
+input[type="checkbox"],
+label[for],
+[role="button"] {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}

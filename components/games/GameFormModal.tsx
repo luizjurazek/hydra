@@ -108,6 +108,7 @@ export function GameFormModal({ open, game, onClose, onSaved }: GameFormModalPro
         setError(data?.error ?? "Não foi possível salvar");
         return;
       }
+      if (!game) setForm(EMPTY_FORM);
       onSaved();
       onClose();
     } finally {

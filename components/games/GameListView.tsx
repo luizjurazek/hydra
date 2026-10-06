@@ -26,12 +26,12 @@ const HEADERS = [
 
 export function GameListView({ games, onSelect }: GameListViewProps) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-border">
+    <div className="max-h-[calc(100vh-10rem)] overflow-auto rounded-2xl border border-border">
       <table className="w-full min-w-[900px] border-collapse text-sm">
         <thead>
-          <tr className="border-b border-border bg-white/5 text-left text-xs uppercase tracking-wide text-foreground-secondary">
+          <tr className="text-left text-xs uppercase tracking-wide text-foreground-secondary">
             {HEADERS.map((header) => (
-              <th key={header} className="whitespace-nowrap px-4 py-3 font-medium">
+              <th key={header} className="sticky top-0 z-10 whitespace-nowrap bg-surface px-4 py-3 font-medium shadow-[inset_0_-1px_0_var(--border)]">
                 {header}
               </th>
             ))}
