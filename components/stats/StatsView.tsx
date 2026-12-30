@@ -10,6 +10,7 @@ import type { CountEntry, DateField } from "@/lib/stats";
 import { computeGameStats, computeMonthlyCounts } from "@/lib/stats";
 import { statusColor, statusLabel } from "@/lib/statusStyles";
 import { BarChart } from "./BarChart";
+import { GameListModal, type GameSelection } from "./GameListModal";
 import { StatTile } from "./StatTile";
 
 const DATE_FIELD_OPTIONS: { value: DateField; label: string }[] = [
@@ -35,6 +36,12 @@ export function StatsView() {
 
   const [dateField, setDateField] = useState<DateField>("final");
   const [monthYear, setMonthYear] = useState("");
+
+  const [selection, setSelection] = useState<GameSelection | null>(null);
+
+  /** Click handler for a chart: opens the list of games behind the clicked bar. */
+  const showGames = (prefix: string) => (entry: { label: string; games: Game[] }) =>
+    setSelection({ title: `${prefix}: ${entry.label}`, games: entry.games });
 
   const byYearEntries = dateField === "inicio" ? stats.byAnoInicio : stats.byAnoFinal;
 
@@ -65,16 +72,34 @@ export function StatsView() {
         <p className="text-foreground-secondary text-sm">Carregando...</p>
       ) : (
         <>
-          <div className="glass-surface flex flex-col gap-1 rounded-2xl p-6">
+          <button
+            type="button"
+            onClick={() => setSelection({ title: "Todos os jogos", games })}
+            className="glass-surface flex flex-col gap-1 rounded-2xl p-6 text-left transition-colors hover:border-accent"
+          >
             <span className="text-xs text-foreground-secondary">Total de jogos</span>
             <span className="text-5xl font-semibold text-foreground">{stats.totalGames}</span>
-          </div>
+          </button>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <StatTile label="Horas jogadas" value={`${stats.totalHours}h`} />
-            <StatTile label="Nota média" value={stats.notaMedia !== null ? stats.notaMedia.toFixed(1) : "—"} />
-            <StatTile label="Plataforma favorita" value={stats.plataformaTop ?? "—"} />
+            <StatTile
+              label="Horas jogadas"
+              value={`${stats.totalHours}h`}
+              onClick={() => setSelection({ title: "Horas jogadas", games: stats.playedGames, sortBy: "hours" })}
+            />
+            <StatTile
+              label="Nota média"
+              value={stats.notaMedia !== null ? stats.notaMedia.toFixed(1) : "—"}
+              onClick={() => setSelection({ title: "Jogos com nota", games: stats.ratedGames, sortBy: "nota" })}
+            />
+            <StatTile
+              label="Plataforma favorita"
+              value={stats.plataformaTop ?? "—"}
+              onClick={() => stats.byPlataforma[0] && showGames("Plataforma")(stats.byPlataforma[0])}
+            />
           </div>
+
+          <p className="text-xs text-foreground-secondary">Clique em um número ou barra para ver os jogos.</p>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <BarChart
@@ -83,14 +108,20 @@ export function StatsView() {
                 stats.byStatus.map((s) => ({
                   label: statusLabel(s.status),
                   value: s.value,
+                  games: s.games,
                   hours: s.hours,
                   color: statusColor(s.status),
                 }))
               )}
+              onSelect={showGames("Status")}
             />
-            <BarChart title="Jogos por plataforma" entries={withHours(stats.byPlataforma)} />
-            <BarChart title="Jogos por ano de lançamento" entries={stats.byAno} />
-            <BarChart title="Distribuição de notas" entries={stats.byNota} unit="jogos" />
+            <BarChart
+              title="Jogos por plataforma"
+              entries={withHours(stats.byPlataforma)}
+              onSelect={showGames("Plataforma")}
+            />
+            <BarChart title="Jogos por ano de lançamento" entries={stats.byAno} onSelect={showGames("Lançados em")} />
+            <BarChart title="Distribuição de notas" entries={stats.byNota} onSelect={showGames("Nota")} />
           </div>
 
           <div className="glass-surface flex flex-col gap-4 rounded-2xl p-4">
@@ -137,18 +168,26 @@ export function StatsView() {
                 <BarChart
                   title={`Por mês em ${monthYear} (${dateField === "inicio" ? "início" : "final"})`}
                   entries={withHours(monthlyCounts.months)}
+                  onSelect={showGames(`${dateField === "inicio" ? "Iniciados" : "Finalizados"} em ${monthYear}`)}
                 />
-                {monthlyCounts.undated > 0 && (
-                  <p className="text-xs text-foreground-secondary">
-                    +{monthlyCounts.undated} {monthlyCounts.undated === 1 ? "jogo" : "jogos"} de {monthYear} sem
-                    mês definido na planilha (só o ano foi registrado).
-                  </p>
+                {monthlyCounts.undated.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelection({ title: `${monthYear} sem mês definido`, games: monthlyCounts.undated })
+                    }
+                    className="text-left text-xs text-foreground-secondary underline underline-offset-2 hover:text-foreground"
+                  >
+                    +{monthlyCounts.undated.length} {monthlyCounts.undated.length === 1 ? "jogo" : "jogos"} de{" "}
+                    {monthYear} sem mês definido na planilha (só o ano foi registrado).
+                  </button>
                 )}
               </>
             ) : (
               <BarChart
                 title={dateField === "inicio" ? "Jogos iniciados por ano" : "Jogos finalizados por ano"}
                 entries={withHours(byYearEntries)}
+                onSelect={showGames(dateField === "inicio" ? "Iniciados em" : "Finalizados em")}
               />
             )}
 
@@ -162,6 +201,29 @@ export function StatsView() {
           </div>
         </>
       )}
+
+      {stats.incomplete.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <div>
+            <h3 className="text-sm font-medium text-foreground">Zerados com dados incompletos</h3>
+            <p className="text-xs text-foreground-secondary">
+              Ficam de fora de parte das estatísticas até serem preenchidos.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {stats.incomplete.map((entry) => (
+              <StatTile
+                key={entry.label}
+                label={entry.label}
+                value={String(entry.value)}
+                onClick={() => setSelection({ title: `Zerados: ${entry.label.toLowerCase()}`, games: entry.games })}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      <GameListModal selection={selection} onClose={() => setSelection(null)} />
     </main>
   );
 }

@@ -8,6 +8,7 @@ import useSWR from "swr";
 import { fetcher } from "@/lib/fetcher";
 import type { Game } from "@/lib/sheetSchema";
 import { STATUS_SORT_ORDER } from "@/lib/sheetSchema";
+import { parseCompletionDate } from "@/lib/stats";
 import { GameCard } from "./GameCard";
 import { GameFormModal } from "./GameFormModal";
 import { GameListView } from "./GameListView";
@@ -67,6 +68,7 @@ export function GameGrid() {
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [anoFilter, setAnoFilter] = useState("");
+  const [anoFinalFilter, setAnoFinalFilter] = useState("");
   const [notaMin, setNotaMin] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("padrao");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
@@ -123,6 +125,15 @@ export function GameGrid() {
     return [...years].sort((a, b) => Number(b) - Number(a));
   }, [games]);
 
+  const availableFinalYears = useMemo(() => {
+    const years = new Set<string>();
+    for (const game of games) {
+      const parsed = parseCompletionDate(game);
+      if (parsed) years.add(String(parsed.year));
+    }
+    return [...years].sort((a, b) => Number(b) - Number(a));
+  }, [games]);
+
   const filteredGames = useMemo(() => {
     let list = statusFilter ? games.filter((g) => g.status === statusFilter) : games;
 
@@ -131,13 +142,17 @@ export function GameGrid() {
 
     if (anoFilter) list = list.filter((g) => g.ano === anoFilter);
 
+    if (anoFinalFilter) {
+      list = list.filter((g) => String(parseCompletionDate(g)?.year) === anoFinalFilter);
+    }
+
     if (notaMin) {
       const min = Number(notaMin);
       list = list.filter((g) => Number(g.nota) >= min);
     }
 
     return [...list].sort((a, b) => compareGames(a, b, sortBy));
-  }, [games, statusFilter, search, anoFilter, notaMin, sortBy]);
+  }, [games, statusFilter, search, anoFilter, anoFinalFilter, notaMin, sortBy]);
 
   function openCreate() {
     setSelectedGame(null);
@@ -204,6 +219,9 @@ export function GameGrid() {
         ano={anoFilter}
         onAnoChange={setAnoFilter}
         availableYears={availableYears}
+        anoFinal={anoFinalFilter}
+        onAnoFinalChange={setAnoFinalFilter}
+        availableFinalYears={availableFinalYears}
         notaMin={notaMin}
         onNotaMinChange={setNotaMin}
         sortBy={sortBy}

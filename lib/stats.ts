@@ -4,6 +4,8 @@ import type { Game } from "./sheetSchema";
 export interface CountEntry {
   label: string;
   value: number;
+  /** The games behind the count, so the UI can list them. */
+  games: Game[];
   /** Total hours played across the games in this bucket, when known. */
   hours?: number;
 }
@@ -11,6 +13,12 @@ export interface CountEntry {
 export interface GameStats {
   totalGames: number;
   totalHours: number;
+  /** Games with a readable play time — the ones adding up to totalHours. */
+  playedGames: Game[];
+  /** Games with a numeric score — the ones averaged into notaMedia. */
+  ratedGames: Game[];
+  /** Finished games missing data, which leaves them out of some of the numbers above. */
+  incomplete: CountEntry[];
   notaMedia: number | null;
   plataformaTop: string | null;
   byStatus: (CountEntry & { status: string })[];
@@ -48,137 +56,125 @@ function parseDateBR(value: string): { year: number; month: number | null } | nu
   return null;
 }
 
-function getDateField(game: Game, field: DateField): string {
-  return field === "inicio" ? game.inicio : game.final;
+/**
+ * The Final column also holds the date a game was paused ("Stopped"), so it only counts
+ * as a completion date when the game was actually finished.
+ */
+export function parseCompletionDate(game: Game): { year: number; month: number | null } | null {
+  return game.status === "Played" ? parseDateBR(game.final) : null;
 }
 
-/** Pulls the first number out of a free-text duration like "45h", "12,5 horas" or "Indefinido". */
-function parseHours(value: string): number | null {
-  const match = value.replace(",", ".").match(/(\d+(?:\.\d+)?)/);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  return Number.isFinite(hours) ? hours : null;
+function parseDateField(game: Game, field: DateField) {
+  return field === "inicio" ? parseDateBR(game.inicio) : parseCompletionDate(game);
 }
+
+/**
+ * Reads a free-text duration as decimal hours: "45h", "12,5 horas", "1h30", "1h 30min",
+ * "1:30" or "45min". Anything else falls back to its first number; "Indefinido" yields null.
+ */
+export function parseHours(value: string): number | null {
+  const text = value.trim().toLowerCase().replace(",", ".");
+
+  // Minutes must be glued to the "h" ("1h30") or carry their own unit ("1h 30min").
+  const hoursAndMinutes =
+    text.match(/(\d+)\s*h(?:oras?)?(?:\s*(?:e\s*)?(\d{1,2})\s*m|([0-5]\d))/) ?? text.match(/^(\d+):([0-5]\d)(?::\d{2})?$/);
+  if (hoursAndMinutes) {
+    const [, hours, minutes, gluedMinutes] = hoursAndMinutes;
+    return Number(hours) + Number(minutes ?? gluedMinutes) / 60;
+  }
+
+  const minutesOnly = text.match(/^(\d+)\s*m(?:in(?:utos?)?)?$/);
+  if (minutesOnly) return Number(minutesOnly[1]) / 60;
+
+  const first = text.match(/\d+(?:\.\d+)?/);
+  return first ? Number(first[0]) : null;
+}
+
+function toEntry(label: string, games: Game[]): CountEntry {
+  let hours: number | undefined;
+  for (const game of games) {
+    const gameHours = parseHours(game.tempoDeJogo);
+    if (gameHours !== null) hours = (hours ?? 0) + gameHours;
+  }
+  return { label, value: games.length, games, hours };
+}
+
+/** Buckets games by the key returned for each one; games with no key are left out. */
+function groupBy(games: Game[], getKey: (game: Game) => string | null): CountEntry[] {
+  const groups = new Map<string, Game[]>();
+  for (const game of games) {
+    const key = getKey(game);
+    if (!key) continue;
+    const group = groups.get(key);
+    if (group) group.push(game);
+    else groups.set(key, [game]);
+  }
+  return [...groups.entries()].map(([label, group]) => toEntry(label, group));
+}
+
+const byNumericLabel = (a: CountEntry, b: CountEntry) => Number(a.label) - Number(b.label);
 
 function countsByYear(games: Game[], field: DateField): CountEntry[] {
-  const counts = new Map<string, number>();
-  const hours = new Map<string, number>();
-  for (const game of games) {
-    const parsed = parseDateBR(getDateField(game, field));
-    if (!parsed) continue;
-    const key = String(parsed.year);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    const gameHours = parseHours(game.tempoDeJogo);
-    if (gameHours !== null) hours.set(key, (hours.get(key) ?? 0) + gameHours);
-  }
-  return [...counts.entries()]
-    .map(([label, value]) => ({ label, value, hours: hours.get(label) }))
-    .sort((a, b) => Number(a.label) - Number(b.label));
+  return groupBy(games, (game) => {
+    const parsed = parseDateField(game, field);
+    return parsed ? String(parsed.year) : null;
+  }).sort(byNumericLabel);
 }
 
 export interface MonthlyBreakdown {
   months: CountEntry[];
   /** Games that fall in `year` but only have a bare year on the sheet — no month to place them in. */
-  undated: number;
+  undated: Game[];
 }
 
 /** 12-entry Jan-Dez breakdown of games with `field` (inicio/final) falling in `year`. */
 export function computeMonthlyCounts(games: Game[], year: number, field: DateField): MonthlyBreakdown {
-  const counts = new Array(12).fill(0);
-  const hours = new Array(12).fill(0);
-  let undated = 0;
+  const months: Game[][] = MONTH_LABELS.map(() => []);
+  const undated: Game[] = [];
 
   for (const game of games) {
-    const parsed = parseDateBR(getDateField(game, field));
+    const parsed = parseDateField(game, field);
     if (!parsed || parsed.year !== year) continue;
 
-    if (parsed.month === null) {
-      undated++;
-      continue;
-    }
-
-    counts[parsed.month - 1] += 1;
-    const gameHours = parseHours(game.tempoDeJogo);
-    if (gameHours !== null) hours[parsed.month - 1] += gameHours;
+    if (parsed.month === null) undated.push(game);
+    else months[parsed.month - 1].push(game);
   }
 
-  const months = counts.map((value, i) => ({
-    label: MONTH_LABELS[i],
-    value,
-    hours: hours[i] > 0 ? hours[i] : undefined,
-  }));
-
-  return { months, undated };
-}
-
-function sortedCounts(counts: Map<string, number>, hours: Map<string, number>): CountEntry[] {
-  return [...counts.entries()]
-    .map(([label, value]) => ({ label, value, hours: hours.get(label) }))
-    .sort((a, b) => b.value - a.value);
+  return { months: months.map((group, i) => toEntry(MONTH_LABELS[i], group)), undated };
 }
 
 export function computeGameStats(games: Game[]): GameStats {
-  const statusCounts = new Map<string, number>();
-  const statusHours = new Map<string, number>();
-  const anoCounts = new Map<string, number>();
-  const notaCounts = new Map<string, number>();
-  const plataformaCounts = new Map<string, number>();
-  const plataformaHours = new Map<string, number>();
+  const ratedGames = games.filter((g) => g.nota && Number.isFinite(Number(g.nota)));
+  const playedGames = games.filter((g) => parseHours(g.tempoDeJogo) !== null);
 
-  let totalHours = 0;
-  let notaSum = 0;
-  let notaCount = 0;
-
-  for (const game of games) {
-    statusCounts.set(game.status, (statusCounts.get(game.status) ?? 0) + 1);
-
-    if (game.ano) anoCounts.set(game.ano, (anoCounts.get(game.ano) ?? 0) + 1);
-
-    if (game.plataforma) {
-      plataformaCounts.set(game.plataforma, (plataformaCounts.get(game.plataforma) ?? 0) + 1);
-    }
-
-    const hours = parseHours(game.tempoDeJogo);
-    if (hours !== null) {
-      totalHours += hours;
-      statusHours.set(game.status, (statusHours.get(game.status) ?? 0) + hours);
-      if (game.plataforma) plataformaHours.set(game.plataforma, (plataformaHours.get(game.plataforma) ?? 0) + hours);
-    }
-
-    const nota = Number(game.nota);
-    if (game.nota && Number.isFinite(nota)) {
-      notaSum += nota;
-      notaCount += 1;
-      const bucket = String(Math.round(nota));
-      notaCounts.set(bucket, (notaCounts.get(bucket) ?? 0) + 1);
-    }
-  }
-
-  const byAno = [...anoCounts.entries()]
-    .map(([label, value]) => ({ label, value }))
-    .sort((a, b) => Number(a.label) - Number(b.label));
-
-  const byNota = [...notaCounts.entries()]
-    .map(([label, value]) => ({ label, value }))
-    .sort((a, b) => Number(a.label) - Number(b.label));
-
-  const byPlataforma = sortedCounts(plataformaCounts, plataformaHours);
+  const byPlataforma = groupBy(games, (g) => g.plataforma).sort((a, b) => b.value - a.value);
 
   const byStatus = STATUSES.map((status) => ({
     status,
-    label: status,
-    value: statusCounts.get(status) ?? 0,
-    hours: statusHours.get(status),
+    ...toEntry(
+      status,
+      games.filter((g) => g.status === status)
+    ),
   }));
+
+  const finished = games.filter((g) => g.status === "Played");
+  const incomplete = [
+    toEntry("Sem data final", finished.filter((g) => !parseCompletionDate(g))),
+    toEntry("Sem nota", finished.filter((g) => !ratedGames.includes(g))),
+    toEntry("Sem tempo de jogo", finished.filter((g) => !playedGames.includes(g))),
+  ].filter((entry) => entry.value > 0);
 
   return {
     totalGames: games.length,
-    totalHours: Math.round(totalHours),
-    notaMedia: notaCount > 0 ? notaSum / notaCount : null,
+    totalHours: Math.round(playedGames.reduce((sum, g) => sum + (parseHours(g.tempoDeJogo) ?? 0), 0)),
+    playedGames,
+    notaMedia: ratedGames.length > 0 ? ratedGames.reduce((sum, g) => sum + Number(g.nota), 0) / ratedGames.length : null,
+    ratedGames,
+    incomplete,
     plataformaTop: byPlataforma[0]?.label ?? null,
     byStatus,
-    byAno,
-    byNota,
+    byAno: groupBy(games, (g) => g.ano).sort(byNumericLabel),
+    byNota: groupBy(ratedGames, (g) => String(Math.round(Number(g.nota)))).sort(byNumericLabel),
     byPlataforma,
     byAnoInicio: countsByYear(games, "inicio"),
     byAnoFinal: countsByYear(games, "final"),

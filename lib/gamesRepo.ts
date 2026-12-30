@@ -3,6 +3,7 @@ import { enrichGame } from "./enrichment";
 import { normalizeSearchName } from "./enrichment/nameAliases";
 import { fetchSteamGridDbGrids } from "./enrichment/steamgriddb";
 import { runHousekeeping } from "./housekeeping";
+import { withSheetLock } from "./sheetLock";
 import { getSheetsClient, getSheetGridId, getSpreadsheetId } from "./sheets";
 import { COLUMNS, DATA_RANGE, Game, gameToRow, rowToGame, SHEET_TAB_NAME } from "./sheetSchema";
 import type { GameInput, GamePatch } from "./validation";
@@ -48,67 +49,73 @@ export async function createGame(input: GameInput): Promise<Game> {
     nota: input.nota ?? "",
   };
 
-  const sheets = getSheetsClient();
-  await sheets.spreadsheets.values.append({
-    spreadsheetId: getSpreadsheetId(),
-    range: DATA_RANGE,
-    valueInputOption: "USER_ENTERED",
-    insertDataOption: "INSERT_ROWS",
-    requestBody: { values: [gameToRow(game)] },
-  });
+  await withSheetLock(async () => {
+    const sheets = getSheetsClient();
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: getSpreadsheetId(),
+      range: DATA_RANGE,
+      valueInputOption: "USER_ENTERED",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: [gameToRow(game)] },
+    });
 
-  await runHousekeeping();
+    await runHousekeeping();
+  });
   return game;
 }
 
 export async function updateGame(id: string, patch: GamePatch): Promise<Game> {
-  const found = await findRowById(id);
-  if (!found) throw new Error("Game not found");
+  return withSheetLock(async () => {
+    const found = await findRowById(id);
+    if (!found) throw new Error("Game not found");
 
-  const current = rowToGame(found.row);
-  const updated: Game = {
-    ...current,
-    ...patch,
-    id,
-  };
+    const current = rowToGame(found.row);
+    const updated: Game = {
+      ...current,
+      ...patch,
+      id,
+    };
 
-  const sheets = getSheetsClient();
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: getSpreadsheetId(),
-    range: `${SHEET_TAB_NAME}!A${found.rowNumber}:N${found.rowNumber}`,
-    valueInputOption: "USER_ENTERED",
-    requestBody: { values: [gameToRow(updated)] },
+    const sheets = getSheetsClient();
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: getSpreadsheetId(),
+      range: `${SHEET_TAB_NAME}!A${found.rowNumber}:N${found.rowNumber}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: [gameToRow(updated)] },
+    });
+
+    await runHousekeeping();
+    return updated;
   });
-
-  await runHousekeeping();
-  return updated;
 }
 
 export async function deleteGame(id: string): Promise<void> {
-  const found = await findRowById(id);
-  if (!found) throw new Error("Game not found");
+  return withSheetLock(async () => {
+    const found = await findRowById(id);
+    if (!found) throw new Error("Game not found");
 
-  const sheets = getSheetsClient();
-  const sheetId = await getSheetGridId();
-  await sheets.spreadsheets.batchUpdate({
-    spreadsheetId: getSpreadsheetId(),
-    requestBody: {
-      requests: [
-        {
-          deleteDimension: {
-            range: {
-              sheetId,
-              dimension: "ROWS",
-              startIndex: found.rowNumber - 1,
-              endIndex: found.rowNumber,
+    const sheets = getSheetsClient();
+    const sheetId = await getSheetGridId();
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: getSpreadsheetId(),
+      requestBody: {
+        requests: [
+          {
+            deleteDimension: {
+              range: {
+                sheetId,
+                dimension: "ROWS",
+                startIndex: found.rowNumber - 1,
+                endIndex: found.rowNumber,
+              },
             },
           },
-        },
-      ],
-    },
-  });
+        ],
+      },
+    });
 
-  await runHousekeeping();
+    await runHousekeeping();
+  });
 }
 
 /**
@@ -126,20 +133,22 @@ export async function refreshCoverImage(id: string, currentImage: string): Promi
   const next = candidates.find((url) => url !== currentImage) ?? candidates[0];
   if (!next) throw new Error("Nenhuma outra capa encontrada");
 
-  const fresh = await findRowById(id);
-  if (!fresh) throw new Error("Game not found");
-  const freshGame = rowToGame(fresh.row);
-  const patched: Game = { ...freshGame, image: next };
+  return withSheetLock(async () => {
+    const fresh = await findRowById(id);
+    if (!fresh) throw new Error("Game not found");
+    const freshGame = rowToGame(fresh.row);
+    const patched: Game = { ...freshGame, image: next };
 
-  const sheets = getSheetsClient();
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: getSpreadsheetId(),
-    range: `${SHEET_TAB_NAME}!A${fresh.rowNumber}:N${fresh.rowNumber}`,
-    valueInputOption: "USER_ENTERED",
-    requestBody: { values: [gameToRow(patched)] },
+    const sheets = getSheetsClient();
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: getSpreadsheetId(),
+      range: `${SHEET_TAB_NAME}!A${fresh.rowNumber}:N${fresh.rowNumber}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: [gameToRow(patched)] },
+    });
+
+    return patched;
   });
-
-  return patched;
 }
 
 /**
@@ -158,25 +167,27 @@ export async function enrichAndPatchGame(id: string): Promise<void> {
 
   const result = await enrichGame(current.title);
 
-  const fresh = await findRowById(id);
-  if (!fresh) return;
-  const freshGame = rowToGame(fresh.row);
+  await withSheetLock(async () => {
+    const fresh = await findRowById(id);
+    if (!fresh) return;
+    const freshGame = rowToGame(fresh.row);
 
-  const patched: Game = {
-    ...freshGame,
-    image: freshGame.image || result.imagem,
-    genero: freshGame.genero || result.genero,
-    tempoMedio: freshGame.tempoMedio || result.tempo,
-    ano: freshGame.ano || result.ano,
-  };
+    const patched: Game = {
+      ...freshGame,
+      image: freshGame.image || result.imagem,
+      genero: freshGame.genero || result.genero,
+      tempoMedio: freshGame.tempoMedio || result.tempo,
+      ano: freshGame.ano || result.ano,
+    };
 
-  const sheets = getSheetsClient();
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: getSpreadsheetId(),
-    range: `${SHEET_TAB_NAME}!A${fresh.rowNumber}:N${fresh.rowNumber}`,
-    valueInputOption: "USER_ENTERED",
-    requestBody: { values: [gameToRow(patched)] },
+    const sheets = getSheetsClient();
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: getSpreadsheetId(),
+      range: `${SHEET_TAB_NAME}!A${fresh.rowNumber}:N${fresh.rowNumber}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: [gameToRow(patched)] },
+    });
+
+    await runHousekeeping();
   });
-
-  await runHousekeeping();
 }

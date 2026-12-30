@@ -20,6 +20,9 @@ interface SearchAndFiltersProps {
   ano: string;
   onAnoChange: (value: string) => void;
   availableYears: string[];
+  anoFinal: string;
+  onAnoFinalChange: (value: string) => void;
+  availableFinalYears: string[];
   notaMin: string;
   onNotaMinChange: (value: string) => void;
   sortBy: SortOption;
@@ -37,6 +40,9 @@ export function SearchAndFilters({
   ano,
   onAnoChange,
   availableYears,
+  anoFinal,
+  onAnoFinalChange,
+  availableFinalYears,
   notaMin,
   onNotaMinChange,
   sortBy,
@@ -44,11 +50,12 @@ export function SearchAndFilters({
   viewMode,
   onViewModeChange,
 }: SearchAndFiltersProps) {
-  const hasActiveFilters = Boolean(search || ano || notaMin);
+  const hasActiveFilters = Boolean(search || ano || anoFinal || notaMin);
 
   function clearAll() {
     onSearchChange("");
     onAnoChange("");
+    onAnoFinalChange("");
     onNotaMinChange("");
   }
 
@@ -66,10 +73,19 @@ export function SearchAndFilters({
         </div>
 
         <select value={ano} onChange={(e) => onAnoChange(e.target.value)} className={selectClass}>
-          <option value="">Qualquer ano</option>
+          <option value="">Qualquer lançamento</option>
           {availableYears.map((year) => (
             <option key={year} value={year}>
-              {year}
+              Lançado em {year}
+            </option>
+          ))}
+        </select>
+
+        <select value={anoFinal} onChange={(e) => onAnoFinalChange(e.target.value)} className={selectClass}>
+          <option value="">Qualquer finalização</option>
+          {availableFinalYears.map((year) => (
+            <option key={year} value={year}>
+              Finalizado em {year}
             </option>
           ))}
         </select>
