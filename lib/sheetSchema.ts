@@ -34,7 +34,20 @@ export const STATUS_SORT_ORDER: Record<string, number> = {
   Drop: 4,
 };
 
-export const PLATFORMS = ["PC", "PS4", "PS5", "Switch", "Emulador"] as const;
+/** Mirrors the platform dropdown on the sheet. */
+export const PLATFORMS = [
+  "PC",
+  "PSP",
+  "PS1",
+  "PS2",
+  "PS3",
+  "PS4",
+  "PS5",
+  "Nintendo Switch",
+  "N64",
+  "Super Nintendo",
+  "-",
+] as const;
 
 export interface Game {
   id: string;

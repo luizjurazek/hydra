@@ -205,6 +205,10 @@ export function GameFormModal({ open, game, onClose, onSaved }: GameFormModalPro
               onChange={(e) => setField("plataforma", e.target.value)}
             >
               <option value="">Selecione...</option>
+              {/* Keep a value that is no longer on the list visible instead of showing it as unset. */}
+              {form.plataforma && !(PLATFORMS as readonly string[]).includes(form.plataforma) && (
+                <option value={form.plataforma}>{form.plataforma}</option>
+              )}
               {PLATFORMS.map((platform) => (
                 <option key={platform} value={platform}>
                   {platform}

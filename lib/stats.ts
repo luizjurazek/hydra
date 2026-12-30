@@ -147,7 +147,7 @@ export function computeGameStats(games: Game[]): GameStats {
   const ratedGames = games.filter((g) => g.nota && Number.isFinite(Number(g.nota)));
   const playedGames = games.filter((g) => parseHours(g.tempoDeJogo) !== null);
 
-  const byPlataforma = groupBy(games, (g) => g.plataforma).sort((a, b) => b.value - a.value);
+  const byPlataforma = groupBy(games, (g) => (g.plataforma === "-" ? null : g.plataforma)).sort((a, b) => b.value - a.value);
 
   const byStatus = STATUSES.map((status) => ({
     status,
