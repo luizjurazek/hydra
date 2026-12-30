@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { fetcher } from "@/lib/fetcher";
+import { type DropPosition, moveGame, reorderGroup } from "@/lib/reorder";
 import type { Game } from "@/lib/sheetSchema";
 import { STATUS_SORT_ORDER } from "@/lib/sheetSchema";
 import { parseCompletionDate } from "@/lib/stats";
@@ -13,6 +14,7 @@ import { GameCard } from "./GameCard";
 import { GameFormModal } from "./GameFormModal";
 import { GameListView } from "./GameListView";
 import { SearchAndFilters } from "./SearchAndFilters";
+import { SortableGames } from "./SortableGames";
 import type { SortOption } from "./sortOptions";
 import { StaleGamesBanner } from "./StaleGamesBanner";
 import { StatusFilterBar } from "./StatusFilterBar";
@@ -47,18 +49,17 @@ function compareGames(a: Game, b: Game, sortBy: SortOption): number {
     }
     case "padrao":
     default: {
-      // Dropped games always sink to the bottom, regardless of their count value.
-      const aDrop = a.status === "Drop";
-      const bDrop = b.status === "Drop";
-      if (aDrop !== bDrop) return aDrop ? 1 : -1;
+      // Grouped by status: Played, Playing, Stopped, Backlog, Drop.
+      const diff = (STATUS_SORT_ORDER[a.status] ?? 99) - (STATUS_SORT_ORDER[b.status] ?? 99);
+      if (diff !== 0) return diff;
 
-      // Otherwise mirrors the sheet's column A: numeric play order for "Played" rows,
-      // "#"/blank (parsed as +Infinity) for everything else, kept in API order.
-      const countA = Number(a.count);
-      const countB = Number(b.count);
+      // Within a status, mirrors the sheet's column A: numeric play order first, then
+      // "#"/blank rows in the order they come from the sheet.
+      const countA = Number(a.count || "#");
+      const countB = Number(b.count || "#");
       const valueA = Number.isFinite(countA) ? countA : Infinity;
       const valueB = Number.isFinite(countB) ? countB : Infinity;
-      return valueA - valueB;
+      return valueA === valueB ? 0 : valueA - valueB;
     }
   }
 }
@@ -74,6 +75,7 @@ export function GameGrid() {
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [reorderError, setReorderError] = useState("");
   const pollAttempts = useRef(0);
 
   useEffect(() => {
@@ -154,6 +156,27 @@ export function GameGrid() {
     return [...list].sort((a, b) => compareGames(a, b, sortBy));
   }, [games, statusFilter, search, anoFilter, anoFinalFilter, notaMin, sortBy]);
 
+  // Manual order only makes sense in the default sort, which follows the sheet.
+  const sortable = sortBy === "padrao";
+
+  function handleMove(id: string, targetId: string, position: DropPosition) {
+    const reordered = { games: moveGame(games, id, targetId, position) };
+    const save = async () => {
+      const res = await fetch("/api/games/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, targetId, position }),
+      });
+      if (!res.ok) throw new Error("Reorder failed");
+      return reordered;
+    };
+
+    setReorderError("");
+    mutate(save(), { optimisticData: reordered, rollbackOnError: true, revalidate: true }).catch(() =>
+      setReorderError("Não foi possível salvar a nova ordem.")
+    );
+  }
+
   function openCreate() {
     setSelectedGame(null);
     setModalOpen(true);
@@ -230,18 +253,28 @@ export function GameGrid() {
         onViewModeChange={changeViewMode}
       />
 
+      {reorderError && <p className="text-sm text-red-400">{reorderError}</p>}
+
+      {sortable && filteredGames.some((game) => reorderGroup(game)) && (
+        <p className="text-xs text-foreground-secondary">Arraste para reordenar jogos não zerados de mesmo status.</p>
+      )}
+
       {isLoading ? (
         <p className="text-foreground-secondary text-sm">Carregando...</p>
       ) : filteredGames.length === 0 ? (
         <p className="text-foreground-secondary text-sm">Nenhum jogo encontrado.</p>
-      ) : viewMode === "grid" ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-          {filteredGames.map((game) => (
-            <GameCard key={game.id} game={game} onClick={() => openEdit(game)} />
-          ))}
-        </div>
       ) : (
-        <GameListView games={filteredGames} onSelect={openEdit} />
+        <SortableGames games={filteredGames} enabled={sortable} onMove={handleMove}>
+          {viewMode === "grid" ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+              {filteredGames.map((game) => (
+                <GameCard key={game.id} game={game} onClick={() => openEdit(game)} sortable={sortable} />
+              ))}
+            </div>
+          ) : (
+            <GameListView games={filteredGames} onSelect={openEdit} sortable={sortable} />
+          )}
+        </SortableGames>
       )}
 
       <GameFormModal

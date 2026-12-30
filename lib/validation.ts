@@ -21,3 +21,9 @@ export type GameInput = z.infer<typeof gameInputSchema>;
 export const gamePatchSchema = gameInputSchema.partial();
 
 export type GamePatch = z.infer<typeof gamePatchSchema>;
+
+export const gameReorderSchema = z.object({
+  id: z.string().min(1),
+  targetId: z.string().min(1),
+  position: z.enum(["before", "after"]),
+});

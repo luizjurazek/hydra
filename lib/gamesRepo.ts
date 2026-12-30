@@ -3,6 +3,7 @@ import { enrichGame } from "./enrichment";
 import { normalizeSearchName } from "./enrichment/nameAliases";
 import { fetchSteamGridDbGrids } from "./enrichment/steamgriddb";
 import { runHousekeeping } from "./housekeeping";
+import { type DropPosition, reorderGroup } from "./reorder";
 import { withSheetLock } from "./sheetLock";
 import { getSheetsClient, getSheetGridId, getSpreadsheetId } from "./sheets";
 import { COLUMNS, DATA_RANGE, Game, gameToRow, rowToGame, SHEET_TAB_NAME } from "./sheetSchema";
@@ -115,6 +116,43 @@ export async function deleteGame(id: string): Promise<void> {
     });
 
     await runHousekeeping();
+  });
+}
+
+/**
+ * Moves a game's row next to another one. Rows without a play number all tie on column A,
+ * so their order on the sheet is the order shown in the app.
+ */
+export async function reorderGame(id: string, targetId: string, position: DropPosition): Promise<void> {
+  return withSheetLock(async () => {
+    const rows = await readRawRows();
+    const from = rows.findIndex((row) => row[COLUMNS.ID] === id);
+    const target = rows.findIndex((row) => row[COLUMNS.ID] === targetId);
+    if (from === -1 || target === -1) throw new Error("Game not found");
+
+    const group = reorderGroup(rowToGame(rows[from]));
+    if (!group || group !== reorderGroup(rowToGame(rows[target]))) throw new Error("Games cannot be reordered");
+
+    // Sheet grid indexes are 0-based and count the header, and the destination refers to
+    // positions before the moved row is taken out.
+    const startIndex = from + 1;
+    const destinationIndex = target + 1 + (position === "after" ? 1 : 0);
+    if (destinationIndex === startIndex || destinationIndex === startIndex + 1) return;
+
+    const sheets = getSheetsClient();
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: getSpreadsheetId(),
+      requestBody: {
+        requests: [
+          {
+            moveDimension: {
+              source: { sheetId: await getSheetGridId(), dimension: "ROWS", startIndex, endIndex: startIndex + 1 },
+              destinationIndex,
+            },
+          },
+        ],
+      },
+    });
   });
 }
 
